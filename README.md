@@ -205,3 +205,11 @@ The cybersecurity theme gives the project a playful way to connect **software de
 ---
 
 **Packet Runner · A Rhynus Project** 🦏
+
+## Licensing
+
+Original project source code is licensed under **GNU GPL v3 only** (`GPL-3.0-only`), where the project copyright holder has the right to license it. See [LICENSE](LICENSE).
+
+The **Godot Engine** is licensed separately under MIT. See [GODOT_LICENSE.txt](GODOT_LICENSE.txt).
+
+**Graphics, character models, branding, music, sound effects and fonts are not automatically covered by the code license.** See [ASSET_LICENSES.md](ASSET_LICENSES.md) for scope, notices and pending third-party asset verification.
