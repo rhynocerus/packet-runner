@@ -13,22 +13,18 @@ extends Node3D
 # - HUD / Firewall
 # - Menú / Información / Pausa
 
+const RIW_CS := preload("res://scripts/3d/cyber_savanna/riw_cyber_savanna_factory.gd")
+
 const RHINO_SCENE: PackedScene = preload(
-	"res://scenes/3d/rhino/rhino_oscar_3d.tscn"
+	"res://scenes/3d/rhino/rhino_meshy_3d.tscn"
 )
 
 const MUSIC_LEVEL1: AudioStream = preload(
-	"res://assets/audio/music/packet-runner-level1.ogg"
+	"res://assets/audio/music/riw-afro-deep-house-yura-soop.ogg"
 )
-
-
-const MUSIC_LEVEL2: AudioStream = preload(
-	"res://assets/audio/music/packet-runner-level2.ogg"
-)
-
-const MUSIC_LEVEL3: AudioStream = preload(
-	"res://assets/audio/music/packet-runner-level3.ogg"
-)
+# Los tres niveles comparten el mismo recurso; cambiar de nivel no reinicia la pista.
+const MUSIC_LEVEL2: AudioStream = MUSIC_LEVEL1
+const MUSIC_LEVEL3: AudioStream = MUSIC_LEVEL1
 
 const RHYNUS_SPLASH: Texture2D = preload(
 	"res://assets/branding/rhynus/rhynus-splash-web.png"
@@ -74,7 +70,7 @@ const TRACK_WRAP := 44.0
 const DECOR_SPEED := 2.7
 
 const PLAYER_Z := 2.1
-const LANE_CHANGE_SPEED := 7.0
+const LANE_CHANGE_SPEED := 8.2
 
 const FORWARD_MOVE_SPEED := 5.8
 const PLAYER_MIN_Z := -3.2
@@ -108,7 +104,12 @@ const LEVEL_3_SCORE := 700
 
 const CINEMATIC_DURATION := 17.0
 
-const SPAWN_INTERVAL := 0.78
+# P23: distancia entre oleadas, no tiempo: evita apilar objetos.
+const WAVE_SPACING_LEVEL1 := 9.0
+const WAVE_SPACING_LEVEL2 := 8.6
+const WAVE_SPACING_LEVEL3 := 8.3
+const WAVE_START_Z := -34.0
+const CLEAN_JUMP_SCORE := 5
 
 const PACKET_SCORE := 10
 const SHIELD_PICKUP := 20
@@ -157,7 +158,9 @@ var sfx_safe: AudioStreamPlayer
 var sfx_malware: AudioStreamPlayer
 var sfx_game_over: AudioStreamPlayer
 
-var spawn_elapsed: float = 0.0
+var spawn_distance: float = 0.0
+var riw_wave_index: int = 0
+var riw_reward_lane: int = 1
 var status_elapsed: float = 0.0
 
 var score: int = 0
@@ -172,6 +175,7 @@ var event_tween: Tween
 var overlay_tween: Tween
 
 var rng := RandomNumberGenerator.new()
+var riw_visual_rng := RandomNumberGenerator.new()
 
 # UI
 var ui_root: Control
@@ -245,6 +249,7 @@ var xr_lane_latched: bool = false
 
 func _ready() -> void:
 	rng.randomize()
+	riw_visual_rng.randomize()
 
 	_build_world()
 	_build_player()
@@ -380,7 +385,9 @@ func _start_game() -> void:
 	last_milestone_score = 0
 
 	target_lane = 1
-	spawn_elapsed = 0.0
+	spawn_distance = WAVE_SPACING_LEVEL1
+	riw_wave_index = 0
+	riw_reward_lane = 1
 
 	_clear_pickups()
 
@@ -428,6 +435,7 @@ func _start_game() -> void:
 
 func _show_menu() -> void:
 	game_state = GameState.MENU
+	_riw_pickup_motion(false)
 
 	if is_instance_valid(
 		cinematic_overlay
@@ -486,6 +494,7 @@ func _hide_info() -> void:
 func _toggle_pause() -> void:
 	if game_state == GameState.PLAYING:
 		game_state = GameState.PAUSED
+		_riw_pickup_motion(false)
 		pause_button.text = "CONTINUAR"
 
 		_set_touch_controls_visible(false)
@@ -500,6 +509,7 @@ func _toggle_pause() -> void:
 
 	elif game_state == GameState.PAUSED:
 		game_state = GameState.PLAYING
+		_riw_pickup_motion(true)
 		pause_button.text = "PAUSA"
 
 		_set_touch_controls_visible(true)
@@ -518,6 +528,7 @@ func _toggle_pause() -> void:
 
 func _game_over() -> void:
 	game_state = GameState.GAME_OVER
+	_riw_pickup_motion(false)
 
 	if is_instance_valid(music_player):
 		music_player.stop()
@@ -550,8 +561,11 @@ func _game_over() -> void:
 func _build_audio() -> void:
 	music_player = AudioStreamPlayer.new()
 	music_player.name = "BackgroundMusic3D"
+	var riw_music := MUSIC_LEVEL1 as AudioStreamOggVorbis
+	if riw_music != null:
+		riw_music.loop = true
 	music_player.stream = MUSIC_LEVEL1
-	music_player.volume_db = -7.0
+	music_player.volume_db = -10.0
 	add_child(music_player)
 
 	sfx_safe = AudioStreamPlayer.new()
@@ -899,15 +913,13 @@ func _current_decor_speed() -> float:
 	)
 
 
-func _current_spawn_interval() -> float:
+func _current_wave_spacing() -> float:
 	match current_level:
 		2:
-			return 0.70
-
+			return WAVE_SPACING_LEVEL2
 		3:
-			return 0.58
-
-	return SPAWN_INTERVAL
+			return WAVE_SPACING_LEVEL3
+	return WAVE_SPACING_LEVEL1
 
 
 func _lane_x(lane: int) -> float:
@@ -999,7 +1011,7 @@ func _build_environment() -> void:
 		1.0
 	)
 
-	world_environment.ambient_light_energy = 1.25
+	world_environment.ambient_light_energy = 0.88
 
 	world_env.environment = world_environment
 	add_child(world_env)
@@ -1019,7 +1031,8 @@ func _build_environment() -> void:
 		1.0
 	)
 
-	main_sun_light.light_energy = 1.9
+	main_sun_light.light_energy = 1.02
+	main_sun_light.light_specular = 0.32
 	main_sun_light.shadow_enabled = true
 
 	add_child(main_sun_light)
@@ -1214,131 +1227,15 @@ func _create_ground_patch(
 	return root
 
 
-func _create_rock(
-	x: float,
-	z: float
-) -> Node3D:
-	var root := Node3D.new()
-
-	root.position = Vector3(
-		x,
-		0.10,
-		z
-	)
-
+func _create_rock(x: float, z: float) -> Node3D:
+	var root := RIW_CS.rocks(x, z, false, riw_visual_rng)
 	add_child(root)
-
-	var rock := MeshInstance3D.new()
-	var mesh := SphereMesh.new()
-
-	mesh.radius = 0.22
-	mesh.height = 0.44
-	mesh.radial_segments = 6
-	mesh.rings = 3
-
-	rock.mesh = mesh
-
-	rock.scale = Vector3(
-		rng.randf_range(0.7, 1.5),
-		rng.randf_range(0.5, 1.1),
-		rng.randf_range(0.7, 1.6)
-	)
-
-	rock.rotation = Vector3(
-		rng.randf_range(-0.2, 0.2),
-		rng.randf_range(0.0, TAU),
-		rng.randf_range(-0.2, 0.2)
-	)
-
-	rock.material_override = _make_material(
-		Color(
-			0.12,
-			0.14,
-			0.13,
-			1.0
-		),
-		Color.BLACK
-	)
-
-	root.add_child(rock)
-
 	return root
 
 
-func _create_data_grass(
-	x: float,
-	z: float
-) -> Node3D:
-	var root := Node3D.new()
-
-	root.position = Vector3(
-		x,
-		0.0,
-		z
-	)
-
+func _create_data_grass(x: float, z: float) -> Node3D:
+	var root := RIW_CS.rocks(x, z, true, riw_visual_rng)
 	add_child(root)
-
-	var grass_material := _make_material(
-		Color(
-			0.06,
-			0.29,
-			0.16,
-			1.0
-		),
-		Color.BLACK
-	)
-
-	for blade_index in range(3):
-		var blade := MeshInstance3D.new()
-		var mesh := BoxMesh.new()
-
-		mesh.size = Vector3(
-			0.035,
-			rng.randf_range(
-				0.24,
-				0.48
-			),
-			0.025
-		)
-
-		blade.mesh = mesh
-
-		blade.position = Vector3(
-			float(blade_index - 1) * 0.08,
-			mesh.size.y * 0.5,
-			0.0
-		)
-
-		blade.rotation_degrees.z = (
-			float(blade_index - 1) * 13.0
-		)
-
-		blade.material_override = grass_material
-
-		root.add_child(blade)
-
-	# Una pequeña fibra de datos ocasional.
-	if rng.randf() < 0.35:
-		var fiber := MeshInstance3D.new()
-		var fiber_mesh := BoxMesh.new()
-
-		fiber_mesh.size = Vector3(
-			0.018,
-			0.32,
-			0.018
-		)
-
-		fiber.mesh = fiber_mesh
-		fiber.position.y = 0.16
-
-		fiber.material_override = _make_material(
-			CYAN,
-			CYAN
-		)
-
-		root.add_child(fiber)
-
 	return root
 
 
@@ -1431,7 +1328,7 @@ func _update_ground_details(
 			item.position.x = (
 				side
 				* rng.randf_range(
-					5.0,
+					5.3 if item.has_meta("riw_ground_visual") else 5.0,
 					12.0
 				)
 			)
@@ -1701,93 +1598,9 @@ func _build_clouds() -> void:
 	cloud_layers.clear()
 
 	for cloud_index in range(10):
-		var root := Node3D.new()
-
-		root.name = (
-			"CyberCloud%02d"
-			% cloud_index
-		)
-
-		var band := float(
-			cloud_index % 5
-		)
-
-		var row := float(
-			cloud_index / 5
-		)
-
-		root.position = Vector3(
-			-13.0
-			+ band * 6.2
-			+ rng.randf_range(-1.4, 1.4),
-			4.7
-			+ row * 2.1
-			+ rng.randf_range(-0.45, 0.75),
-			-9.0
-			- row * 10.0
-			- rng.randf_range(0.0, 8.0)
-		)
-
-		root.rotation.y = rng.randf_range(
-			-0.25,
-			0.25
-		)
-
-		var cloud_scale := rng.randf_range(
-			1.35,
-			2.35
-		)
-
-		root.scale = Vector3.ONE * cloud_scale
-
+		var root := RIW_CS.cloud(cloud_index, riw_visual_rng, cloud_material)
 		add_child(root)
 		cloud_layers.append(root)
-
-		for puff_index in range(5):
-			var puff := MeshInstance3D.new()
-			var mesh := SphereMesh.new()
-
-			mesh.radius = 0.90
-			mesh.height = 1.80
-			mesh.radial_segments = 10
-			mesh.rings = 5
-
-			puff.mesh = mesh
-
-			var lateral := float(
-				puff_index - 2
-			)
-
-			puff.position = Vector3(
-				lateral * 0.86,
-				0.16
-				+ sin(
-					float(puff_index) * 1.65
-				) * 0.24,
-				cos(
-					float(puff_index) * 1.17
-				) * 0.34
-			)
-
-			var puff_size := (
-				0.78
-				+ rng.randf_range(0.0, 0.42)
-			)
-
-			puff.scale = Vector3(
-				puff_size * 1.35,
-				puff_size * 0.52,
-				puff_size
-			)
-
-			puff.material_override = cloud_material
-
-			puff.cast_shadow = (
-				GeometryInstance3D
-				.SHADOW_CASTING_SETTING_OFF
-			)
-
-			root.add_child(puff)
 
 
 func _update_clouds(delta: float) -> void:
@@ -1829,65 +1642,9 @@ func _update_clouds(delta: float) -> void:
 		)
 	)
 
-	var cloud_time := (
-		float(Time.get_ticks_msec())
-		* 0.001
-	)
-
-	for i in range(cloud_layers.size()):
-		var cloud: Node3D = cloud_layers[i]
-
-		if not is_instance_valid(cloud):
-			continue
-
-		var drift := (
-			0.22
-			+ float(i % 4) * 0.045
-		)
-
-		cloud.position.x += (
-			delta * drift
-		)
-
-		cloud.position.y += (
-			sin(
-				cloud_time * 0.20
-				+ float(i) * 1.37
-			)
-			* delta
-			* 0.025
-		)
-
-		cloud.rotation.y += (
-			delta
-			* (
-				0.006
-				+ float(i % 3) * 0.002
-			)
-		)
-
-		if cloud.position.x > 17.0:
-			cloud.position.x = -17.0
-
-			cloud.position.y = rng.randf_range(
-				4.8,
-				9.4
-			)
-
-			cloud.position.z = rng.randf_range(
-				-28.0,
-				-9.0
-			)
-
-			var cloud_scale := rng.randf_range(
-				1.35,
-				2.35
-			)
-
-			cloud.scale = (
-				Vector3.ONE
-				* cloud_scale
-			)
+	for cloud in cloud_layers:
+		if is_instance_valid(cloud):
+			RIW_CS.advance_cloud(cloud, delta, riw_visual_rng)
 
 
 func _build_decorations() -> void:
@@ -1962,345 +1719,15 @@ func _build_decorations() -> void:
 			decorations.append(item)
 
 
-func _create_acacia(
-	x: float,
-	z: float
-) -> Node3D:
-	var root := Node3D.new()
-
-	root.position = Vector3(
-		x,
-		0.0,
-		z
-	)
-
+func _create_acacia(x: float, z: float) -> Node3D:
+	var root := RIW_CS.acacia(x, z, riw_visual_rng)
 	add_child(root)
-
-	var bark := _make_material(
-		Color(0.18, 0.13, 0.075, 1.0),
-		Color.BLACK
-	)
-
-	var foliage := _make_material(
-		Color(0.055, 0.23, 0.14, 1.0),
-		Color.BLACK
-	)
-
-	var steel := _make_material(
-		Color(0.055, 0.09, 0.11, 1.0),
-		Color.BLACK
-	)
-
-	var energy := _make_material(
-		Color(0.0, 0.38, 0.42, 1.0),
-		CYAN
-	)
-
-	# Tronco principal.
-	var trunk := MeshInstance3D.new()
-	var trunk_mesh := CylinderMesh.new()
-
-	trunk_mesh.top_radius = 0.10
-	trunk_mesh.bottom_radius = 0.20
-	trunk_mesh.height = 2.35
-	trunk_mesh.radial_segments = 8
-
-	trunk.mesh = trunk_mesh
-	trunk.position.y = 1.175
-	trunk.material_override = bark
-
-	root.add_child(trunk)
-
-	# Núcleo tecnológico incrustado.
-	var spine := MeshInstance3D.new()
-	var spine_mesh := BoxMesh.new()
-
-	spine_mesh.size = Vector3(
-		0.075,
-		1.35,
-		0.075
-	)
-
-	spine.mesh = spine_mesh
-
-	spine.position = Vector3(
-		0.0,
-		1.25,
-		0.16
-	)
-
-	spine.material_override = energy
-
-	root.add_child(spine)
-
-	# Collar de red.
-	var collar := MeshInstance3D.new()
-	var collar_mesh := CylinderMesh.new()
-
-	collar_mesh.top_radius = 0.26
-	collar_mesh.bottom_radius = 0.26
-	collar_mesh.height = 0.07
-	collar_mesh.radial_segments = 12
-
-	collar.mesh = collar_mesh
-	collar.position.y = 1.55
-	collar.material_override = steel
-
-	root.add_child(collar)
-
-	var collar_core := MeshInstance3D.new()
-	var collar_core_mesh := CylinderMesh.new()
-
-	collar_core_mesh.top_radius = 0.19
-	collar_core_mesh.bottom_radius = 0.19
-	collar_core_mesh.height = 0.085
-	collar_core_mesh.radial_segments = 12
-
-	collar_core.mesh = collar_core_mesh
-	collar_core.position.y = 1.555
-	collar_core.material_override = energy
-
-	root.add_child(collar_core)
-
-	# Ramas biomecánicas.
-	for side in [-1.0, 1.0]:
-		var branch := MeshInstance3D.new()
-		var branch_mesh := CylinderMesh.new()
-
-		branch_mesh.top_radius = 0.055
-		branch_mesh.bottom_radius = 0.09
-		branch_mesh.height = 1.25
-		branch_mesh.radial_segments = 7
-
-		branch.mesh = branch_mesh
-
-		branch.position = Vector3(
-			float(side) * 0.38,
-			2.0,
-			0.0
-		)
-
-		branch.rotation_degrees.z = (
-			float(side) * 56.0
-		)
-
-		branch.material_override = bark
-
-		root.add_child(branch)
-
-	# Copa principal en tres masas para leer mejor como acacia.
-	for data in [
-		[-0.72, 2.47, 1.28],
-		[0.0, 2.60, 1.55],
-		[0.72, 2.47, 1.28]
-	]:
-		var crown := MeshInstance3D.new()
-		var crown_mesh := SphereMesh.new()
-
-		crown_mesh.radius = 0.65
-		crown_mesh.height = 1.30
-		crown_mesh.radial_segments = 12
-		crown_mesh.rings = 6
-
-		crown.mesh = crown_mesh
-
-		crown.position = Vector3(
-			float(data[0]),
-			float(data[1]),
-			0.0
-		)
-
-		crown.scale = Vector3(
-			float(data[2]),
-			0.28,
-			0.70
-		)
-
-		crown.material_override = foliage
-
-		root.add_child(crown)
-
-	# Nodo de comunicaciones.
-	var node_light := MeshInstance3D.new()
-	var node_mesh := SphereMesh.new()
-
-	node_mesh.radius = 0.12
-	node_mesh.height = 0.24
-	node_mesh.radial_segments = 10
-	node_mesh.rings = 5
-
-	node_light.mesh = node_mesh
-
-	node_light.position = Vector3(
-		0.0,
-		2.12,
-		0.32
-	)
-
-	node_light.material_override = energy
-
-	root.add_child(node_light)
-
 	return root
 
 
-func _create_tower(
-	x: float,
-	z: float
-) -> Node3D:
-	var root := Node3D.new()
-
-	root.position = Vector3(
-		x,
-		0.0,
-		z
-	)
-
+func _create_tower(x: float, z: float) -> Node3D:
+	var root := RIW_CS.tower(x, z, riw_visual_rng)
 	add_child(root)
-
-	var dark := _make_material(
-		Color(0.035, 0.065, 0.085, 1.0),
-		Color.BLACK
-	)
-
-	var steel := _make_material(
-		Color(0.12, 0.18, 0.21, 1.0),
-		Color.BLACK
-	)
-
-	var energy := _make_material(
-		Color(0.0, 0.28, 0.34, 1.0),
-		CYAN
-	)
-
-	# Base.
-	var base := MeshInstance3D.new()
-	var base_mesh := BoxMesh.new()
-
-	base_mesh.size = Vector3(
-		0.90,
-		0.22,
-		0.90
-	)
-
-	base.mesh = base_mesh
-
-	base.position.y = 0.11
-	base.material_override = dark
-
-	root.add_child(base)
-
-	# Columna central.
-	var column := MeshInstance3D.new()
-	var column_mesh := BoxMesh.new()
-
-	column_mesh.size = Vector3(
-		0.52,
-		2.85,
-		0.52
-	)
-
-	column.mesh = column_mesh
-
-	column.position.y = 1.53
-	column.material_override = dark
-
-	root.add_child(column)
-
-	# Núcleo luminoso.
-	var core := MeshInstance3D.new()
-	var core_mesh := BoxMesh.new()
-
-	core_mesh.size = Vector3(
-		0.15,
-		1.85,
-		0.54
-	)
-
-	core.mesh = core_mesh
-
-	core.position = Vector3(
-		0.0,
-		1.55,
-		0.05
-	)
-
-	core.material_override = energy
-
-	root.add_child(core)
-
-	# Dos placas laterales.
-	for side in [-1.0, 1.0]:
-		var fin := MeshInstance3D.new()
-		var fin_mesh := BoxMesh.new()
-
-		fin_mesh.size = Vector3(
-			0.18,
-			1.55,
-			0.34
-		)
-
-		fin.mesh = fin_mesh
-
-		fin.position = Vector3(
-			float(side) * 0.36,
-			1.55,
-			0.0
-		)
-
-		fin.rotation_degrees.z = (
-			float(side) * 7.0
-		)
-
-		fin.material_override = steel
-
-		root.add_child(fin)
-
-	# Cabezal.
-	var crown := MeshInstance3D.new()
-	var crown_mesh := BoxMesh.new()
-
-	crown_mesh.size = Vector3(
-		1.15,
-		0.18,
-		0.62
-	)
-
-	crown.mesh = crown_mesh
-
-	crown.position.y = 3.0
-	crown.material_override = steel
-
-	root.add_child(crown)
-
-	# Antena.
-	var antenna := MeshInstance3D.new()
-	var antenna_mesh := CylinderMesh.new()
-
-	antenna_mesh.top_radius = 0.025
-	antenna_mesh.bottom_radius = 0.055
-	antenna_mesh.height = 1.15
-	antenna_mesh.radial_segments = 8
-
-	antenna.mesh = antenna_mesh
-	antenna.position.y = 3.65
-	antenna.material_override = steel
-
-	root.add_child(antenna)
-
-	# Baliza superior.
-	var beacon := MeshInstance3D.new()
-	var beacon_mesh := SphereMesh.new()
-
-	beacon_mesh.radius = 0.105
-	beacon_mesh.height = 0.21
-
-	beacon.mesh = beacon_mesh
-	beacon.position.y = 4.20
-	beacon.material_override = energy
-
-	root.add_child(beacon)
-
 	return root
 
 
@@ -2408,12 +1835,9 @@ func _update_decorations(delta: float) -> void:
 				else 1.0
 			)
 
-			item.position.x = (
-				side
-				* rng.randf_range(
-					3.7,
-					5.7
-				)
+			item.position.x = side * rng.randf_range(
+				float(item.get_meta("riw_side_min", 3.7)),
+				float(item.get_meta("riw_side_max", 5.7))
 			)
 
 			var uniform_scale: float = (
@@ -2441,213 +1865,65 @@ func _update_decorations(delta: float) -> void:
 # ============================================================
 
 func _update_spawning(delta: float) -> void:
-	spawn_elapsed += delta
-
-	if spawn_elapsed < _current_spawn_interval():
+	spawn_distance += _current_track_speed() * delta
+	var spacing := _current_wave_spacing()
+	if spawn_distance < spacing:
 		return
+	# Conserva el excedente sub-frame, pero nunca acumula filas en un fotograma lento.
+	spawn_distance = fmod(spawn_distance, spacing)
+	_spawn_wave()
 
-	spawn_elapsed = 0.0
-	_spawn_pickup()
 
-
-func _spawn_pickup() -> void:
-	var item := Node3D.new()
-
-	item.name = "NetworkObject"
-
-	var lane_index: int = (
-		rng.randi_range(
-			0,
-			2
-		)
-	)
-
-	item.position = Vector3(
-		_lane_x(lane_index),
-		0.95,
-		-34.0
-	)
-
-	var roll: float = rng.randf()
-	var kind: String = "packet"
-
-	var malware_chance: float = 0.14
-
-	match current_level:
-		2:
-			malware_chance = 0.20
-
-		3:
-			malware_chance = 0.26
-
-	var shield_chance := 0.18
-	var boost_chance := 0.10
-
-	var packet_chance: float = (
-		1.0
-		- malware_chance
-		- shield_chance
-		- boost_chance
-	)
-
-	if roll < packet_chance:
-		kind = "packet"
-
-	elif roll < (
-		packet_chance
-		+ shield_chance
-	):
-		kind = "shield"
-
-	elif roll < (
-		packet_chance
-		+ shield_chance
-		+ boost_chance
-	):
-		kind = "boost"
-
+func _spawn_wave() -> void:
+	riw_wave_index += 1
+	var previous_lane := riw_reward_lane
+	# El siguiente objetivo siempre cambia un carril, nunca dos de golpe.
+	if previous_lane == 1:
+		riw_reward_lane = 0 if rng.randf() < 0.5 else 2
 	else:
-		kind = "malware"
+		riw_reward_lane = 1
+	# Escudos desde el NIVEL 1: oleadas 3, 8, 13...
+	# Boost cada 7 oleadas, salvo coincidencia con escudo.
+	var reward := "packet"
+	if posmod(riw_wave_index - 3, 5) == 0:
+		reward = "shield"
+	elif riw_wave_index % 7 == 0:
+		reward = "boost"
 
-	item.set_meta(
-		"kind",
-		kind
-	)
+	_spawn_pickup(riw_reward_lane, reward)
+	# El carril de la recompensa anterior pasa a ser peligroso.
+	_spawn_pickup(previous_lane, "malware")
 
-	_build_pickup_visual(
-		item,
-		kind
-	)
+	var other_lane := 3 - previous_lane - riw_reward_lane
+	var second_hazard := false
+	match current_level:
+		1:
+			second_hazard = riw_wave_index % 4 == 0
+		2:
+			second_hazard = riw_wave_index % 2 == 0
+		3:
+			second_hazard = riw_wave_index % 4 != 1
+	if second_hazard:
+		_spawn_pickup(other_lane, "malware")
+	elif reward != "packet":
+		# En algunas filas de recuperacion se ofrece una alternativa de puntos.
+		_spawn_pickup(other_lane, "packet")
 
+
+func _spawn_pickup(lane_index: int, kind: String) -> void:
+	var item := Node3D.new()
+	item.name = "NetworkObject"
+	item.position = Vector3(_lane_x(lane_index), 0.95, WAVE_START_Z)
+	item.set_meta("kind", kind)
+	item.set_meta("riw_wave", riw_wave_index)
+	item.set_meta("riw_lane", lane_index)
+	_build_pickup_visual(item, kind)
 	add_child(item)
 	pickups.append(item)
 
 
-func _build_pickup_visual(
-	item: Node3D,
-	kind: String
-) -> void:
-	var visual := MeshInstance3D.new()
-
-	var mesh_resource: Mesh
-	var material: StandardMaterial3D
-
-	if kind == "packet":
-		var sphere := SphereMesh.new()
-
-		sphere.radius = 0.28
-		sphere.height = 0.56
-		sphere.radial_segments = 12
-		sphere.rings = 6
-
-		mesh_resource = sphere
-
-		material = _make_material(
-			GREEN,
-			GREEN
-		)
-
-	elif kind == "shield":
-		# Escudo hexagonal de red.
-		# Cilindro de 6 lados orientado hacia el jugador.
-		var shield_mesh := CylinderMesh.new()
-
-		shield_mesh.top_radius = 0.35
-		shield_mesh.bottom_radius = 0.35
-		shield_mesh.height = 0.12
-		shield_mesh.radial_segments = 6
-
-		mesh_resource = shield_mesh
-
-		material = _make_material(
-			Color(
-				0.015,
-				0.30,
-				0.38,
-				1.0
-			),
-			Color(
-				0.0,
-				0.62,
-				0.72,
-				1.0
-			)
-		)
-
-		# El eje del CylinderMesh es Y.
-		# Lo tumbamos para que funcione como placa frontal.
-		visual.rotation_degrees = Vector3(
-			90.0,
-			0.0,
-			30.0
-		)
-
-		visual.position.z = 0.035
-
-	elif kind == "boost":
-		var boost_mesh := CylinderMesh.new()
-
-		boost_mesh.top_radius = 0.12
-		boost_mesh.bottom_radius = 0.24
-		boost_mesh.height = 0.68
-		boost_mesh.radial_segments = 6
-
-		mesh_resource = boost_mesh
-
-		material = _make_material(
-			Color(
-				0.68,
-				0.44,
-				0.04,
-				1.0
-			),
-			YELLOW
-		)
-
-		visual.rotation_degrees = Vector3(
-			90.0,
-			0.0,
-			0.0
-		)
-
-	else:
-		var malware_mesh := SphereMesh.new()
-
-		malware_mesh.radius = 0.31
-		malware_mesh.height = 0.62
-		malware_mesh.radial_segments = 10
-		malware_mesh.rings = 5
-
-		mesh_resource = malware_mesh
-
-		material = _make_material(
-			Color(
-				0.40,
-				0.02,
-				0.08,
-				1.0
-			),
-			RED
-		)
-
-	visual.mesh = mesh_resource
-	visual.material_override = material
-
-	item.add_child(visual)
-
-	if kind == "shield":
-		_add_shield_details(item)
-
-	if kind == "boost":
-		_add_boost_details(item)
-
-	if kind == "malware":
-		_add_malware_spikes(
-			item,
-			material
-		)
-
-		_add_malware_details(item)
+func _build_pickup_visual(item: Node3D, kind: String) -> void:
+	RIW_CS.attach_pickup(item, kind)
 
 
 func _add_shield_details(
@@ -3205,6 +2481,14 @@ func _add_malware_spikes(
 		item.add_child(spike)
 
 
+func _riw_pickup_motion(active: bool) -> void:
+	for item in pickups:
+		if is_instance_valid(item) and item.has_meta("riw_new_visual"):
+			var visual := item.get_node_or_null("RIWPickupVisual")
+			if visual != null:
+				visual.process_mode = Node.PROCESS_MODE_INHERIT if active else Node.PROCESS_MODE_DISABLED
+
+
 func _update_pickups(delta: float) -> void:
 	for i in range(
 		pickups.size() - 1,
@@ -3218,9 +2502,9 @@ func _update_pickups(delta: float) -> void:
 			* delta
 		)
 
-		item.rotation.y += (
-			delta * 1.6
-		)
+		# La animación local no altera el nodo de recogida.
+		if not item.has_meta("riw_new_visual"):
+			item.rotation.y += delta * 1.6
 
 		var close_z: bool = (
 			absf(
@@ -3253,14 +2537,18 @@ func _update_pickups(delta: float) -> void:
 			)
 
 			if malware_jumped:
+				# Se premia la evasion activa, una sola vez por malware.
+				score += CLEAN_JUMP_SCORE
+				_check_score_milestone()
+				_update_hud()
 				_show_event_feedback(
-					"↑ MALWARE SALTADO",
+					"↑ MALWARE SALTADO  +%d" % CLEAN_JUMP_SCORE,
 					CYAN,
 					0.70
 				)
 
 				_set_status(
-					"EVASIÓN LIMPIA // MALWARE",
+					"EVASIÓN LIMPIA // +%d" % CLEAN_JUMP_SCORE,
 					0.9
 				)
 
@@ -3463,8 +2751,8 @@ func _update_level_visuals(
 		1.0
 	)
 
-	var target_ambient_energy: float = 1.25
-	var target_light_energy: float = 1.90
+	var target_ambient_energy: float = 0.88
+	var target_light_energy: float = 1.02
 
 	match current_level:
 		2:
@@ -3508,9 +2796,9 @@ func _update_level_visuals(
 			)
 
 			target_ambient = Color(
-				0.52,
-				0.25,
-				0.18,
+				0.49,
+				0.35,
+				0.28,
 				1.0
 			)
 
@@ -3542,8 +2830,8 @@ func _update_level_visuals(
 				1.0
 			)
 
-			target_ambient_energy = 1.12
-			target_light_energy = 2.10
+			target_ambient_energy = 0.84
+			target_light_energy = 1.12
 
 		3:
 			# Redline Savanna:
@@ -3585,9 +2873,9 @@ func _update_level_visuals(
 			)
 
 			target_ambient = Color(
-				0.19,
-				0.24,
-				0.38,
+				0.33,
+				0.40,
+				0.52,
 				1.0
 			)
 
@@ -3619,8 +2907,18 @@ func _update_level_visuals(
 				1.0
 			)
 
-			target_ambient_energy = 0.92
-			target_light_energy = 1.30
+			target_ambient_energy = 0.80
+			target_light_energy = 0.90
+
+	# P23: la intro necesita un relleno suave para que se lean los GLB.
+	# Conserva el color de cada fase, pero evita el contraluz casi negro.
+	if game_state == GameState.INTRO:
+		target_sky_top = target_sky_top.lerp(Color(0.20, 0.32, 0.45), 0.38)
+		target_sky_horizon = target_sky_horizon.lerp(Color(0.72, 0.67, 0.51), 0.26)
+		target_ground_horizon = target_ground_horizon.lerp(Color(0.26, 0.30, 0.24), 0.34)
+		target_ambient = target_ambient.lerp(Color(0.61, 0.65, 0.72), 0.43)
+		target_ambient_energy = 1.00
+		target_light_energy = 0.96
 
 	var blend: float = clampf(
 		delta * 1.45,
@@ -3753,7 +3051,7 @@ func _update_level_progression() -> void:
 		)
 
 	_show_event_feedback(
-		"★ NIVEL %02d // OSCAR ONLINE"
+		"★ NIVEL %02d // RINO ONLINE"
 		% current_level,
 		YELLOW if current_level == 2 else RED,
 		1.65
@@ -5687,6 +4985,7 @@ func _update_cinematic_intro(
 	_update_decorations(
 		delta * world_factor
 	)
+	_update_clouds(delta)
 
 	_update_level_visuals(delta)
 
@@ -6455,7 +5754,8 @@ func _finish_cinematic_intro() -> void:
 	current_level = 1
 	boost_remaining = 0.0
 
-	# Restauración inmediata de la paleta.
+	# Restauración inmediata de la paleta, ya sin relleno de intro.
+	game_state = GameState.MENU
 	_update_level_visuals(
 		10.0
 	)
@@ -6894,7 +6194,7 @@ func _build_info() -> void:
 		+ "VERDE  // paquete legítimo // +10 puntos\n"
 		+ "CYAN   // escudo de red // +20 firewall\n"
 		+ "AMARILLO // boost de red // velocidad temporal\n"
-		+ "ROJO   // malware // -25 firewall\n\n"
+		+ "ROJO   // malware // -25 firewall; salto limpio +5\n\n"
 		+ "IZQ / DER // cambia de carril.\n"
 		+ "ESC o PAUSA detiene el sistema.\n\n"
 		+ "Objetivo experimental:\n"

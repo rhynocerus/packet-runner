@@ -18,3 +18,11 @@ Ubuntu Sans and Ubuntu Sans Mono font files are accompanied by `assets/fonts/UBU
 
 ## Distribution
 When distributing builds, provide applicable notices and comply with GPLv3 corresponding-source obligations for covered code. Review third-party and asset permissions independently.
+
+## Cyber-Savanna 3D assets (P20–P24)
+
+The Rhino Meshy model and the nine Cyber-Savanna models are project game assets, not covered by the source-code GPL grant. They were supplied and approved for this project by RIW. Verify their originating service terms before reuse outside Packet Runner.
+
+**Music:** “Afro Deep House” by Yurii Suprunenko (YuraSoop), sourced from [Pixabay](https://pixabay.com/music/upbeat-afro-deep-house-614970/). Music by Yurii Suprunenko from Pixabay. The bundled OGG is a transcoding of the Pixabay download and remains subject to the [Pixabay Content License](https://pixabay.com/service/terms/), not GPLv3. Do not distribute or sell the track on a standalone basis. Retain the source URL and download evidence. This notice does not claim ownership of the composition or recording.
+
+The game uses the OGG inside its audiovisual experience. The original MP3 is not part of this repository.
