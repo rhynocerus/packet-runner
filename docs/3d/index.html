@@ -111,7 +111,7 @@ body {
 
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":17306744,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":13358848,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
@@ -199,16 +199,39 @@ const engine = new Engine(GODOT_CONFIG);
 		}
 	} else {
 		setStatusMode('progress');
-		engine.startGame({
-			'onProgress': function (current, total) {
-				if (current > 0 && total > 0) {
-					statusProgress.value = current;
-					statusProgress.max = total;
-				} else {
-					statusProgress.removeAttribute('value');
-					statusProgress.removeAttribute('max');
+		const packSize = GODOT_CONFIG.fileSizes['index.pck'];
+		const packParts = [0, 1, 2, 3, 4];
+		let received = 0;
+		statusProgress.max = packSize;
+		statusProgress.value = 0;
+
+		const loadPack = Promise.all(packParts.map(async (part) => {
+			const name = `index.pck.part${String(part).padStart(2, '0')}`;
+			const response = await fetch(name, { credentials: 'same-origin' });
+			if (!response.ok) {
+				throw new Error(`No se pudo cargar ${name}: HTTP ${response.status}`);
+			}
+			const bytes = new Uint8Array(await response.arrayBuffer());
+			received += bytes.length;
+			statusProgress.value = received;
+			return bytes;
+		}));
+
+		Promise.all([engine.init('index'), loadPack]).then(async ([, parts]) => {
+			const pack = new Uint8Array(packSize);
+			let offset = 0;
+			for (const part of parts) {
+				if (offset + part.length > packSize) {
+					throw new Error('El paquete del juego supera el tamaño esperado.');
 				}
-			},
+				pack.set(part, offset);
+				offset += part.length;
+			}
+			if (offset !== packSize) {
+				throw new Error('El paquete del juego está incompleto.');
+			}
+			await engine.preloadFile(pack.buffer, 'index.pck');
+			await engine.start({ args: ['--main-pack', 'index.pck'] });
 		}).then(() => {
 			setStatusMode('hidden');
 		}, displayFailureNotice);
